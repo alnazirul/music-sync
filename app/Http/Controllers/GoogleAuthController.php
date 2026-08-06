@@ -72,18 +72,21 @@ class GoogleAuthController extends Controller
         $client = new Client();
         $client->setClientId(env('GOOGLE_CLIENT_ID'));
         $client->setClientSecret(env('GOOGLE_CLIENT_SECRET'));
-        $client->setAccessToken($user->google_access_token);
 
-        // 2. Antisipasi jika token kedaluwarsa (berumur > 1 jam)
-        if ($client->isAccessTokenExpired()) {
+        // 2. Cek apakah token sudah kedaluwarsa berdasarkan kolom DB (lebih reliable)
+        $isExpired = is_null($user->google_token_expires_at)
+            || Carbon::now()->greaterThanOrEqualTo($user->google_token_expires_at);
+
+        if ($isExpired) {
             if ($user->google_refresh_token) {
                 // Ambil token baru menggunakan refresh_token
+                $client->setAccessToken($user->google_access_token);
                 $newToken = $client->fetchAccessTokenWithRefreshToken($user->google_refresh_token);
-                
-                // Cek jika Google mengembalikan error (misal: refresh token tidak valid / credentials berubah)
+
+                // Cek jika Google mengembalikan error
                 if (isset($newToken['error'])) {
                     Auth::logout();
-                    return redirect()->route('login')->with('error', 'Sesi Anda tidak valid, silakan login ulang.');
+                    return redirect()->route('login')->with('error', 'Sesi tidak valid. Silakan login ulang.');
                 }
 
                 // Update token baru ke database
@@ -91,12 +94,14 @@ class GoogleAuthController extends Controller
                     'google_access_token' => $newToken['access_token'],
                     'google_token_expires_at' => Carbon::now()->addSeconds($newToken['expires_in']),
                 ]);
-                
+
                 $client->setAccessToken($newToken['access_token']);
             } else {
-                // Jika tidak ada refresh token, paksa user login ulang
                 return redirect()->route('login')->with('error', 'Sesi habis, silakan login ulang.');
             }
+        } else {
+            // Token masih valid, langsung set
+            $client->setAccessToken($user->google_access_token);
         }
 
         // 3. Panggil Service YouTube Data API v3
@@ -127,17 +132,20 @@ class GoogleAuthController extends Controller
         $client = new Client();
         $client->setClientId(env('GOOGLE_CLIENT_ID'));
         $client->setClientSecret(env('GOOGLE_CLIENT_SECRET'));
-        $client->setAccessToken($user->google_access_token);
 
-        // Cek kedaluwarsa token
-        if ($client->isAccessTokenExpired()) {
+        // Cek kedaluwarsa token berdasarkan kolom DB
+        $isExpired = is_null($user->google_token_expires_at)
+            || Carbon::now()->greaterThanOrEqualTo($user->google_token_expires_at);
+
+        if ($isExpired) {
             if ($user->google_refresh_token) {
+                $client->setAccessToken($user->google_access_token);
                 $newToken = $client->fetchAccessTokenWithRefreshToken($user->google_refresh_token);
 
-                // Cek jika Google mengembalikan error (misal: refresh token tidak valid / credentials berubah)
+                // Cek jika Google mengembalikan error
                 if (isset($newToken['error'])) {
                     Auth::logout();
-                    return redirect()->route('login')->with('error', 'Sesi Anda tidak valid, silakan login ulang.');
+                    return redirect()->route('login')->with('error', 'Sesi tidak valid. Silakan login ulang.');
                 }
 
                 $user->update([
@@ -148,6 +156,9 @@ class GoogleAuthController extends Controller
             } else {
                 return redirect()->route('login')->with('error', 'Sesi habis, silakan login ulang.');
             }
+        } else {
+            // Token masih valid, langsung set
+            $client->setAccessToken($user->google_access_token);
         }
 
         $youtube = new YouTube($client);
