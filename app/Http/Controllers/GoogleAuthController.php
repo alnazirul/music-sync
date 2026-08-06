@@ -80,6 +80,12 @@ class GoogleAuthController extends Controller
                 // Ambil token baru menggunakan refresh_token
                 $newToken = $client->fetchAccessTokenWithRefreshToken($user->google_refresh_token);
                 
+                // Cek jika Google mengembalikan error (misal: refresh token tidak valid / credentials berubah)
+                if (isset($newToken['error'])) {
+                    Auth::logout();
+                    return redirect()->route('login')->with('error', 'Sesi Anda tidak valid, silakan login ulang.');
+                }
+
                 // Update token baru ke database
                 $user->update([
                     'google_access_token' => $newToken['access_token'],
@@ -89,7 +95,7 @@ class GoogleAuthController extends Controller
                 $client->setAccessToken($newToken['access_token']);
             } else {
                 // Jika tidak ada refresh token, paksa user login ulang
-                return redirect()->route('auth.google')->with('error', 'Sesi habis, silakan login ulang.');
+                return redirect()->route('login')->with('error', 'Sesi habis, silakan login ulang.');
             }
         }
 
@@ -127,6 +133,13 @@ class GoogleAuthController extends Controller
         if ($client->isAccessTokenExpired()) {
             if ($user->google_refresh_token) {
                 $newToken = $client->fetchAccessTokenWithRefreshToken($user->google_refresh_token);
+
+                // Cek jika Google mengembalikan error (misal: refresh token tidak valid / credentials berubah)
+                if (isset($newToken['error'])) {
+                    Auth::logout();
+                    return redirect()->route('login')->with('error', 'Sesi Anda tidak valid, silakan login ulang.');
+                }
+
                 $user->update([
                     'google_access_token' => $newToken['access_token'],
                     'google_token_expires_at' => Carbon::now()->addSeconds($newToken['expires_in']),
