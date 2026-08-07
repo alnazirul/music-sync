@@ -52,8 +52,8 @@ class GoogleAuthController extends Controller
                 'password' => bcrypt(str()->random(16)) 
             ]);
 
-            // Login-kan user ke sistem Laravel
-            Auth::login($user);
+            // Login-kan user ke sistem Laravel (true = ingat login permanen)
+            Auth::login($user, true);
 
             // Redirect ke halaman dashboard atau halaman utama aplikasi Anda
             return redirect('/dashboard')->with('success', 'Berhasil terhubung dengan YouTube!');
