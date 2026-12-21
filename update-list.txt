@@ -1,0 +1,16 @@
+V       buat agar sebuah lagu yang sedang diputar di playlist bisa dilooping
+
+V       buat tampilan playlist nya menjadi seperti layaknya spotify
+
+V       tambahkan progress bar
+
+        pada bagian title di bottom player jika judul tidak muat, buat menjadi running text agar progress bar dan tombol lainnya tidak bergeser geser
+
+V       buat halaman login yang ada logo google nya agar bisa login google terlebih dahulu
+
+V       buat agar /dashboard akan mengarah ke halaman login terlebih dahulu
+
+
+
+di flutter mobile, jangan menampilkan video beresolusi tinggi seperti 1080, tetapi menampilkan 144p saja
+agar menghemat penggunaan data internet jika menggunakan kuota

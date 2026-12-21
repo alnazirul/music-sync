@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: music-sync
+    runtime: nixpacks
+    plan: free
+    startCommand: php artisan migrate --force && php artisan config:cache && php artisan route:cache && php artisan serve --host=0.0.0.0 --port=$PORT
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_URL
+        value: https://music-sync.onrender.com
+      - key: LOG_CHANNEL
+        value: stderr
+      - key: DB_CONNECTION
+        value: sqlite
+      - key: GOOGLE_REDIRECT_URI
+        value: https://music-sync.onrender.com/auth/google/callback
+      # Isi nilainya di dashboard Render setelah create service:
+      - key: APP_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
