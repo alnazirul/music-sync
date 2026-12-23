@@ -4,6 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Daftar Lagu - Spotify Style</title>
+    <link rel="icon" type="image/png" href="{{ asset('favicon/favicon-96x96.png') }}" sizes="96x96" />
+    <link rel="icon" type="image/svg+xml" href="{{ asset('favicon/favicon.svg') }}" />
+    <link rel="shortcut icon" href="{{ asset('favicon/favicon.ico') }}" />
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('favicon/apple-touch-icon.png') }}" />
+    <meta name="apple-mobile-web-app-title" content="almusic-sync" />
+    <link rel="manifest" href="favicon/site.webmanifest" />
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         /* Custom scrollbar ala Spotify */
@@ -11,6 +17,24 @@
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: #555; border-radius: 4px; }
         ::-webkit-scrollbar-thumb:hover { background: #888; }
+    </style>
+    <style>
+        /* Running text untuk judul lagu yang panjang */
+        .marquee-wrap {
+            overflow: hidden;
+            white-space: nowrap;
+        }
+        .marquee {
+            display: inline-block;
+            animation-play-state: paused;
+        }
+        .marquee.running {
+            animation: marquee 8s linear infinite;
+        }
+        @keyframes marquee {
+            0%, 15% { transform: translateX(0); }
+            100% { transform: translateX(-100%); }
+        }
     </style>
 </head>
 <body class="bg-[#121212] text-gray-100 min-h-screen font-sans pb-28">
@@ -40,12 +64,17 @@
                 @php
                     $videoId = $item->getContentDetails()->getVideoId();
                     $title = $item->getSnippet()->getTitle();
-                    $thumbnail = $item->getSnippet()->getThumbnails()->getDefault()->getUrl();
+                    $thumbnails = $item->getSnippet()->getThumbnails();
+                    $defaultThumbnail = $thumbnails ? $thumbnails->getDefault() : null;
+                    $thumbnail = $defaultThumbnail ? $defaultThumbnail->getUrl() : 'https://via.placeholder.com/88x88.png?text=Musik';
                     $channelName = $item->getSnippet()->getVideoOwnerChannelTitle() ?? 'Unknown Artist';
+                    $unavailable = in_array($title, ['Private video', 'Deleted video'], true) || !$defaultThumbnail;
                 @endphp
                 
+                @if(!$unavailable)
                 <div class="song-item group flex items-center justify-between p-2 md:p-3 rounded-md hover:bg-white/10 transition cursor-pointer" 
                      data-title="{{ strtolower($title) }}"
+                     data-video-id="{{ $videoId }}"
                      onclick="playSong('{{ $videoId }}')">
                     
                     <div class="flex items-center space-x-4 w-full">
@@ -62,7 +91,14 @@
                         </div>
                     </div>
                 </div>
+                @endif
             @endforeach
+        </div>
+
+        <div id="load-sentinel" class="h-16 flex items-center justify-center" data-next-page="{{ $nextPageToken }}">
+            @if($nextPageToken)
+                <div id="load-spinner" class="hidden w-7 h-7 rounded-full border-2 border-gray-600 border-t-[#1DB954] animate-spin" aria-label="Memuat lagu"></div>
+            @endif
         </div>
         
         <div id="no-results" class="hidden text-center text-gray-400 py-12">
@@ -72,11 +108,13 @@
 
     <div class="fixed bottom-0 left-0 w-full bg-[#181818] border-t border-[#282828] p-3 md:p-4 z-50 flex items-center justify-between">
         
-        <div class="flex items-center gap-3 w-1/3">
-            <img id="player-thumbnail" src="https://via.placeholder.com/56x56.png?text=Musik" class="w-12 h-12 md:w-14 md:h-14 object-cover rounded hidden sm:block shadow-md">
-            <div class="overflow-hidden">
-                <p id="current-title" class="font-bold text-white text-sm md:text-base line-clamp-1 truncate">Belum ada lagu dipilih</p>
-                <p id="current-channel" class="text-xs text-gray-400 mt-1 line-clamp-1 truncate">-</p>
+    <div class="flex items-center gap-3 w-1/3 min-w-[0]">
+        <img id="player-thumbnail" src="https://via.placeholder.com/56x56.png?text=Musik" class="w-12 h-12 md:w-14 md:h-14 object-cover rounded hidden sm:block shadow-md shrink-0">
+        <div class="overflow-hidden min-w-[0]">
+            <div id="title-wrap" class="marquee-wrap min-w-[0]">
+                <p id="current-title" class="font-bold text-white text-sm md:text-base marquee min-w-[0]">Belum ada lagu dipilih</p>
+            </div>
+            <p id="current-channel" class="text-xs text-gray-400 mt-1 truncate min-w-[0]">-</p>
             </div>
         </div>
 
@@ -118,7 +156,10 @@
             </div>
         </div>
 
-        <div class="w-1/3 flex justify-end"></div>
+        <div class="w-1/3 flex items-center gap-2">
+            <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707 1.707L4.707 16H4a1 1 0 01-1-1zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"></path></svg>
+            <input type="range" id="volume-slider" min="0" max="100" value="100" class="w-24 h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer accent-[#1DB954]" oninput="setVolume()">
+        </div>
     </div>
 
     {{-- JAVASCRIPT --}}
@@ -126,28 +167,156 @@
     <script>
         var player;
         
-        const originalQueue = [
-            @foreach($items as $item)
-                { 
-                    id: '{{ $item->getContentDetails()->getVideoId() }}', 
-                    title: '{!! addslashes($item->getSnippet()->getTitle()) !!}',
-                    thumbnail: '{{ $item->getSnippet()->getThumbnails()->getDefault()->getUrl() }}',
-                    channel: '{!! addslashes($item->getSnippet()->getVideoOwnerChannelTitle() ?? "Unknown Artist") !!}'
-                },
-            @endforeach
-        ];
+        @php
+            $initialQueue = [];
+            foreach ($items as $item) {
+                $snippet = $item->getSnippet();
+                $thumbnails = $snippet->getThumbnails();
+                $defaultThumbnail = $thumbnails ? $thumbnails->getDefault() : null;
+                $title = $snippet->getTitle();
+                $initialQueue[] = [
+                    'id' => $item->getContentDetails()->getVideoId(),
+                    'title' => $title,
+                    'thumbnail' => $defaultThumbnail ? $defaultThumbnail->getUrl() : 'https://via.placeholder.com/88x88.png?text=Musik',
+                    'channel' => $snippet->getVideoOwnerChannelTitle() ?? 'Unknown Artist',
+                    'unavailable' => in_array($title, ['Private video', 'Deleted video'], true) || !$defaultThumbnail,
+                ];
+            }
+        @endphp
+        const failedTrackIds = new Set(
+            JSON.parse(localStorage.getItem('musicSyncFailedTrackIds') || '[]')
+        );
+        const originalQueue = @json(array_values(array_filter($initialQueue, fn ($track) => !$track['unavailable']))).filter(track => !failedTrackIds.has(track.id));
 
         let currentQueue = [...originalQueue];
         let currentIndex = -1;
         let isShuffle = false;
         let isLoop = false;
         let progressInterval;
+        let isLoadingMore = false;
+        let desiredVolume = Number(localStorage.getItem('musicSyncVolume'));
+        if (!Number.isFinite(desiredVolume) || desiredVolume < 0 || desiredVolume > 100) {
+            desiredVolume = 100;
+        }
+        const itemsEndpoint = @json(route('playlist.items', ['id' => $id]));
+
+        document.querySelectorAll('.song-item[data-video-id]').forEach(row => {
+            if (failedTrackIds.has(row.dataset.videoId)) row.remove();
+        });
+        document.getElementById('volume-slider').value = desiredVolume;
+
+        function appendSong(track) {
+            if (track.unavailable) return;
+            const row = document.createElement('div');
+            row.className = 'song-item group flex items-center justify-between p-2 md:p-3 rounded-md hover:bg-white/10 transition cursor-pointer';
+            row.dataset.title = track.title.toLowerCase();
+            row.dataset.videoId = track.id;
+            row.addEventListener('click', () => playSong(track.id));
+
+            const container = document.createElement('div');
+            container.className = 'flex items-center space-x-4 w-full';
+
+            const number = document.createElement('span');
+            number.className = 'text-gray-400 w-6 text-right text-sm group-hover:hidden';
+            number.textContent = document.querySelectorAll('.song-item').length + 1;
+
+            const image = document.createElement('img');
+            image.src = track.thumbnail;
+            image.alt = 'Thumbnail';
+            image.className = 'w-10 h-10 object-cover rounded shadow';
+
+            const text = document.createElement('div');
+            text.className = 'flex-1 pr-4';
+            const title = document.createElement('h3');
+            title.className = 'font-medium text-white text-base line-clamp-1 group-hover:text-green-400 transition';
+            title.textContent = track.title;
+            const channel = document.createElement('p');
+            channel.className = 'text-xs text-gray-400 mt-1 line-clamp-1';
+            channel.textContent = track.channel;
+            text.append(title, channel);
+            container.append(number, image, text);
+            row.append(container);
+
+            document.getElementById('song-list').append(row);
+        }
+
+        async function loadMoreSongs() {
+            const sentinel = document.getElementById('load-sentinel');
+            const pageToken = sentinel.dataset.nextPage;
+            if (!pageToken || isLoadingMore) return;
+
+            isLoadingMore = true;
+            let spinner = document.getElementById('load-spinner');
+            if (!spinner) {
+                spinner = document.createElement('div');
+                spinner.id = 'load-spinner';
+                spinner.className = 'w-7 h-7 rounded-full border-2 border-gray-600 border-t-[#1DB954] animate-spin';
+                spinner.setAttribute('aria-label', 'Memuat lagu');
+                sentinel.append(spinner);
+            }
+            spinner.classList.remove('hidden');
+
+            try {
+                const response = await fetch(itemsEndpoint + '?pageToken=' + encodeURIComponent(pageToken), {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (!response.ok) throw new Error('Gagal memuat lagu');
+                const data = await response.json();
+
+                data.items.forEach(track => {
+                    const normalized = {
+                        id: track.videoId,
+                        title: track.title,
+                        thumbnail: track.thumbnail,
+                        channel: track.channel,
+                        unavailable: track.unavailable,
+                    };
+                    if (normalized.unavailable || failedTrackIds.has(normalized.id)) return;
+                    appendSong(normalized);
+                    originalQueue.push(normalized);
+                    currentQueue.push(normalized);
+                });
+
+                sentinel.dataset.nextPage = data.nextPageToken || '';
+                if (!data.nextPageToken) {
+                    sentinel.innerHTML = '';
+                }
+            } catch (error) {
+                console.error(error);
+            } finally {
+                isLoadingMore = false;
+                if (document.getElementById('load-spinner')) {
+                    document.getElementById('load-spinner').classList.add('hidden');
+                }
+            }
+        }
+
+        const loadObserver = new IntersectionObserver(entries => {
+            if (entries[0].isIntersecting) {
+                loadMoreSongs();
+            }
+        }, { rootMargin: '300px' });
+        loadObserver.observe(document.getElementById('load-sentinel'));
+
+        function applyPlayerVolume() {
+            if (!player || typeof player.setVolume !== 'function') return;
+            const currentVolume = typeof player.getVolume === 'function'
+                ? player.getVolume()
+                : desiredVolume;
+            if (currentVolume !== desiredVolume) {
+                player.setVolume(desiredVolume);
+            }
+        }
 
         function onYouTubeIframeAPIReady() {
             player = new YT.Player('youtube-player', {
                 height: '0', width: '0', videoId: '', 
                 playerVars: { 'playsinline': 1, 'autoplay': 1 },
-                events: { 'onStateChange': onPlayerStateChange }
+                events: {
+                    'onStateChange': onPlayerStateChange,
+                    'onError': onPlayerError,
+                    'onReady': applyPlayerVolume
+                }
             });
         }
 
@@ -177,12 +346,17 @@
             if (event.data === YT.PlayerState.PLAYING) {
                 iconPlay.classList.add("hidden");
                 iconPause.classList.remove("hidden");
+                applyPlayerVolume();
                 startProgressBar();
             } 
             else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.CUED) {
                 iconPlay.classList.remove("hidden");
                 iconPause.classList.add("hidden");
+                applyPlayerVolume();
                 stopProgressBar(); // <--- Hentikan progress bar sementara
+            }
+            else if (event.data === YT.PlayerState.BUFFERING) {
+                applyPlayerVolume();
             }
             else if (event.data === YT.PlayerState.ENDED) {
                 stopProgressBar(); // <--- Hentikan saat lagu habis
@@ -197,36 +371,82 @@
             }
         }
 
+        function onPlayerError(event) {
+            if (currentIndex < 0) return;
+            const track = currentQueue[currentIndex];
+            if (track) {
+                failedTrackIds.add(track.id);
+                localStorage.setItem('musicSyncFailedTrackIds', JSON.stringify([...failedTrackIds]));
+                hideTrack(track.id);
+                const originalIndex = originalQueue.findIndex(item => item.id === track.id);
+                if (originalIndex !== -1) originalQueue.splice(originalIndex, 1);
+                currentQueue.splice(currentIndex, 1);
+                currentIndex = Math.max(-1, currentIndex - 1);
+            }
+            stopProgressBar();
+            playNext();
+        }
+
+        function hideTrack(videoId) {
+            const row = document.querySelector(`.song-item[data-video-id="${CSS.escape(videoId)}"]`);
+            if (row) row.remove();
+        }
+
         function playSong(videoId) {
             const index = currentQueue.findIndex(track => track.id === videoId);
             if (index !== -1) {
                 currentIndex = index;
-                executePlay(currentQueue[currentIndex]);
+                if (currentQueue[index].unavailable || failedTrackIds.has(currentQueue[index].id)) {
+                    playNext();
+                } else {
+                    executePlay(currentQueue[index]);
+                }
             }
         }
 
         function executePlay(track) {
+            if (!track || track.unavailable || failedTrackIds.has(track.id)) {
+                playNext();
+                return;
+            }
             document.getElementById('current-title').innerText = track.title;
-            document.getElementById('current-channel').innerText = track.channel; // <--- Baris Tambahan
+            document.getElementById('current-channel').innerText = track.channel;
             document.getElementById('player-thumbnail').src = track.thumbnail;
             
             if (player && player.loadVideoById) {
                 player.loadVideoById(track.id);
+                applyPlayerVolume();
+                setTimeout(applyPlayerVolume, 100);
+                setTimeout(applyPlayerVolume, 500);
             }
+            
+            updateMarquee();
         }
 
         function playNext() {
             if (currentQueue.length === 0) return;
-            currentIndex++;
-            if (currentIndex >= currentQueue.length) currentIndex = 0;
-            executePlay(currentQueue[currentIndex]);
+            for (let attempts = 0; attempts < currentQueue.length; attempts++) {
+                currentIndex++;
+                if (currentIndex >= currentQueue.length) currentIndex = 0;
+                const track = currentQueue[currentIndex];
+                if (!track.unavailable && !failedTrackIds.has(track.id)) {
+                    executePlay(track);
+                    return;
+                }
+            }
         }
 
         function playPrevious() {
             if (currentQueue.length === 0) return;
-            currentIndex--;
-            if (currentIndex < 0) currentIndex = currentQueue.length - 1;
-            executePlay(currentQueue[currentIndex]);
+            for (let attempts = 0; attempts < currentQueue.length; attempts++) {
+                currentIndex--;
+                if (currentIndex < 0) currentIndex = currentQueue.length - 1;
+                const track = currentQueue[currentIndex];
+                if (!track.unavailable && !failedTrackIds.has(track.id)) {
+                    executePlay(track);
+                    return;
+                }
+            }
         }
 
         function togglePlayPause() {
@@ -314,6 +534,7 @@
             
             // Perbarui posisi titik hijau setiap 1000ms (1 detik)
             progressInterval = setInterval(function() {
+                applyPlayerVolume();
                 const currentTime = player.getCurrentTime();
                 document.getElementById('time-current').innerText = formatTime(currentTime);
                 document.getElementById('progress-bar').value = currentTime;
@@ -330,6 +551,38 @@
             const seekValue = document.getElementById('progress-bar').value;
             player.seekTo(seekValue, true);
             document.getElementById('time-current').innerText = formatTime(seekValue);
+        }
+
+        // Fungsi untuk mengatur volume pemutar
+        function setVolume() {
+            desiredVolume = Number(document.getElementById('volume-slider').value);
+            localStorage.setItem('musicSyncVolume', desiredVolume);
+            applyPlayerVolume();
+        }
+
+        // Running text untuk judul lagu yang panjang
+        function updateMarquee() {
+            const title = document.getElementById('current-title');
+            const wrap = document.getElementById('title-wrap');
+            if (!title || !wrap) return;
+            const overflows = title.scrollWidth > wrap.clientWidth;
+
+            // Reset animasi agar selalu mulai dari awal saat lagu berganti
+            title.classList.remove('running');
+            void title.offsetWidth; // trigger reflow
+            title.classList.toggle('running', overflows);
+        }
+
+        function executePlay(track) {
+            document.getElementById('current-title').innerText = track.title;
+            document.getElementById('current-channel').innerText = track.channel;
+            document.getElementById('player-thumbnail').src = track.thumbnail;
+            
+            if (player && player.loadVideoById) {
+                player.loadVideoById(track.id);
+            }
+            
+            updateMarquee();
         }
     </script>
 </body>

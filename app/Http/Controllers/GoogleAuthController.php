@@ -128,82 +128,98 @@ class GoogleAuthController extends Controller
     public function showPlaylistItems($id)
     {
         $user = Auth::user();
-
-        $client = new Client();
-        $client->setClientId(env('GOOGLE_CLIENT_ID'));
-        $client->setClientSecret(env('GOOGLE_CLIENT_SECRET'));
-
-        // Cek kedaluwarsa token berdasarkan kolom DB
-        $isExpired = is_null($user->google_token_expires_at)
-            || Carbon::now()->greaterThanOrEqualTo($user->google_token_expires_at);
-
-        if ($isExpired) {
-            if ($user->google_refresh_token) {
-                $client->setAccessToken($user->google_access_token);
-                $newToken = $client->fetchAccessTokenWithRefreshToken($user->google_refresh_token);
-
-                // Cek jika Google mengembalikan error
-                if (isset($newToken['error'])) {
-                    Auth::logout();
-                    return redirect()->route('login')->with('error', 'Sesi tidak valid. Silakan login ulang.');
-                }
-
-                $user->update([
-                    'google_access_token' => $newToken['access_token'],
-                    'google_token_expires_at' => Carbon::now()->addSeconds($newToken['expires_in']),
-                ]);
-                $client->setAccessToken($newToken['access_token']);
-            } else {
-                return redirect()->route('login')->with('error', 'Sesi habis, silakan login ulang.');
-            }
-        } else {
-            // Token masih valid, langsung set
-            $client->setAccessToken($user->google_access_token);
+        $client = $this->getAuthorizedClient($user);
+        if (!$client) {
+            Auth::logout();
+            return redirect()->route('login')->with('error', 'Sesi tidak valid. Silakan login ulang.');
         }
 
         $youtube = new YouTube($client);
         
         try {
-            $rawItems = []; // Array penampung untuk seluruh lagu
-            $nextPageToken = null; // Token awal bernilai kosong
+            $params = ['playlistId' => $id, 'maxResults' => 50];
+            $response = $youtube->playlistItems->listPlaylistItems('snippet,contentDetails', $params);
+            $items = $response->getItems();
+            $nextPageToken = $response->getNextPageToken();
 
-            // Gunakan do-while loop untuk terus menembak API selama ada halaman selanjutnya
-            do {
-                $params = [
-                    'playlistId' => $id,
-                    'maxResults' => 50 
-                ];
-
-                // Jika nextPageToken ada isinya (berarti ada halaman selanjutnya), masukkan ke parameter
-                if ($nextPageToken) {
-                    $params['pageToken'] = $nextPageToken;
-                }
-                
-                $response = $youtube->playlistItems->listPlaylistItems('snippet,contentDetails', $params);
-                
-                // Gabungkan (merge) 50 lagu yang baru ditarik ke dalam array penampung utama
-                $rawItems = array_merge($rawItems, $response->getItems());
-
-                // Cek apakah Google masih memberikan token untuk halaman selanjutnya
-                $nextPageToken = $response->getNextPageToken();
-
-            } while ($nextPageToken != null); // Looping berhenti jika token sudah null (habis)
-
-            // Lakukan penyaringan (filtering) data mentah dari YouTube (Sama seperti sebelumnya)
-            $items = [];
-            foreach ($rawItems as $item) {
-                $title = $item->getSnippet()->getTitle();
-                $thumbnails = $item->getSnippet()->getThumbnails();
-                
-                if ($title !== 'Private video' && $title !== 'Deleted video' && !empty($thumbnails)) {
-                    $items[] = $item;
-                }
-            }
-
-            return view('playlist', compact('items', 'id'));
+            return view('playlist', compact('items', 'id', 'nextPageToken'));
 
         } catch (\Exception $e) {
             return "Gagal mengambil daftar lagu: " . $e->getMessage();
         }
+    }
+
+    public function loadPlaylistItems($id)
+    {
+        $user = Auth::user();
+        $client = $this->getAuthorizedClient($user);
+        if (!$client) {
+            return response()->json(['error' => 'Sesi tidak valid.'], 401);
+        }
+
+        $youtube = new YouTube($client);
+        $nextPageToken = request('pageToken');
+
+        try {
+            $params = ['playlistId' => $id, 'maxResults' => 50];
+            if ($nextPageToken) {
+                $params['pageToken'] = $nextPageToken;
+            }
+            $response = $youtube->playlistItems->listPlaylistItems('snippet,contentDetails', $params);
+            $items = array_map(fn ($item) => $this->playlistItemData($item), $response->getItems());
+            $nextPageToken = $response->getNextPageToken();
+
+            return response()->json(['items' => $items, 'nextPageToken' => $nextPageToken]);
+        } catch (\Exception $e) {
+            return response()->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    private function getAuthorizedClient($user)
+    {
+        $client = new Client();
+        $client->setClientId(env('GOOGLE_CLIENT_ID'));
+        $client->setClientSecret(env('GOOGLE_CLIENT_SECRET'));
+
+        $isExpired = is_null($user->google_token_expires_at)
+            || Carbon::now()->greaterThanOrEqualTo($user->google_token_expires_at);
+
+        if (!$isExpired) {
+            $client->setAccessToken($user->google_access_token);
+            return $client;
+        }
+
+        if (!$user->google_refresh_token) {
+            return null;
+        }
+
+        $client->setAccessToken($user->google_access_token);
+        $newToken = $client->fetchAccessTokenWithRefreshToken($user->google_refresh_token);
+        if (isset($newToken['error'])) {
+            return null;
+        }
+
+        $user->update([
+            'google_access_token' => $newToken['access_token'],
+            'google_token_expires_at' => Carbon::now()->addSeconds($newToken['expires_in']),
+        ]);
+        $client->setAccessToken($newToken['access_token']);
+        return $client;
+    }
+
+    private function playlistItemData($item)
+    {
+        $snippet = $item->getSnippet();
+        $thumbnails = $snippet->getThumbnails();
+        $thumbnail = $thumbnails ? $thumbnails->getDefault() : null;
+        $title = $snippet->getTitle();
+
+        return [
+            'videoId' => $item->getContentDetails()->getVideoId(),
+            'title' => $title,
+            'thumbnail' => $thumbnail ? $thumbnail->getUrl() : 'https://via.placeholder.com/88x88.png?text=Musik',
+            'channel' => $snippet->getVideoOwnerChannelTitle() ?? 'Unknown Artist',
+            'unavailable' => in_array($title, ['Private video', 'Deleted video'], true) || !$thumbnail,
+        ];
     }
 }

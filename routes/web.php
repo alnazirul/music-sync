@@ -31,3 +31,4 @@ Route::get('/dashboard', [GoogleAuthController::class, 'showDashboard'])->middle
 
 // Route untuk melihat isi playlist dan memutar lagu
 Route::get('/playlist/{id}', [GoogleAuthController::class, 'showPlaylistItems'])->middleware('auth')->name('playlist.show');
+Route::get('/playlist/{id}/items', [GoogleAuthController::class, 'loadPlaylistItems'])->middleware('auth')->name('playlist.items');
