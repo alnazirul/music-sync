@@ -198,7 +198,7 @@
         if (!Number.isFinite(desiredVolume) || desiredVolume < 0 || desiredVolume > 100) {
             desiredVolume = 100;
         }
-        const itemsEndpoint = @json(route('playlist.items', ['id' => $id]));
+        const itemsEndpoint = '/playlist/' + encodeURIComponent(@json($id)) + '/items';
 
         document.querySelectorAll('.song-item[data-video-id]').forEach(row => {
             if (failedTrackIds.has(row.dataset.videoId)) row.remove();
